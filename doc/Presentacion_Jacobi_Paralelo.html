@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jacobi secuencial y paralelo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Roboto:wght@400;500;700&family=Caveat:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday-academic: a class talk, calm, illustrated like the group's Canva template
+   IDEA the template's pastel lesson deck: yellow sheet, mint panels, dashed pills, line doodles
+   PICTURE one big, well-explained S_p chart; small doodles (pencil, paper, matrix) elsewhere
+   COLOUR yellow #f2fc9c ground, mint #cff8e3 panels, ink #141414, coral #ff7f6b + orange #f4a93a accents
+   TYPE Instrument Serif display + Roboto text, Caveat for handwriting on paper
+   LAYOUT fixed 1600x900 stage scaled to the window; header band + dashed rule + mint body */
+:root{color-scheme:light;--y:#f2fc9c;--m:#cff8e3;--ink:#141414;--co:#ff7f6b;--or:#f4a93a;--lf:#a8d46f;--mu:#5d6157}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#22231f;color:var(--ink);font:24px/1.45 Roboto,system-ui,sans-serif;overflow:hidden}
+#vp{position:fixed;inset:0;display:grid;place-items:center}
+#stage{width:1600px;height:900px;position:relative;transform-origin:center;flex:none}
+.s{position:absolute;inset:0;background:var(--y);display:none;overflow:hidden}
+.s.on{display:block}
+.s.cover.on{display:grid}
+.s:not(.on){display:none}
+.disp{font-family:"Instrument Serif",Georgia,serif;font-weight:400;letter-spacing:-.02em;line-height:1.02;margin:0}
+.disp i{font-style:italic}
+.hd{height:190px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:80px;padding:0 110px;border-bottom:3px dashed var(--ink)}
+.hd h2{font-size:104px}
+.hd p{margin:0;font-size:27px;max-width:620px;justify-self:end}
+.bd{position:absolute;top:190px;left:0;right:0;bottom:0;background:var(--m);padding:56px 110px}
+.bd.yl{background:var(--y)}
+.pill{display:inline-block;border:2.5px dashed var(--ink);border-radius:40px;padding:8px 26px;font-size:22px;font-weight:500;background:var(--y);white-space:nowrap}
+.pill.m{background:var(--m)}
+.pill.w{background:#fff}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:22px}
+.math{font-family:"Instrument Serif",Georgia,serif;font-size:1.25em}
+.math i{font-style:italic}
+.card{background:#fff;border:2.5px solid var(--ink);border-radius:22px;padding:28px 32px}
+.row{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.cap{font-size:21px;color:var(--mu)}
+.arrow{height:46px;border-left:2.5px dashed var(--ink);margin:10px auto;width:0;position:relative}
+.arrow::after{content:"";position:absolute;bottom:-2px;left:-7px;border:6px solid transparent;border-top:9px solid var(--ink)}
+/* portada */
+.cover{display:grid;place-items:center;text-align:center}
+.cover .kick{font-size:30px;letter-spacing:.01em;margin-bottom:10px}
+.cover h1{font-size:176px}
+.cover .row{justify-content:center;margin-top:46px}
+.doodle{position:absolute;pointer-events:none}
+.algs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px;align-items:stretch}
+.algs>div{display:flex;flex-direction:column;gap:14px}
+pre.code{margin:0;flex:1;font:14.5px/1.75 ui-monospace,Menlo,Consolas,monospace;padding:16px 14px;white-space:pre;overflow:hidden}
+mark.rs{background:var(--y);color:inherit;border-radius:4px}
+mark.pf{background:var(--co);color:inherit;border-radius:4px}
+/* numbers */
+.big{font-family:"Instrument Serif",Georgia,serif;font-size:150px;line-height:1;letter-spacing:-.03em}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;height:100%}
+.trio .card{display:flex;flex-direction:column;justify-content:space-between}
+.trio h3{font-size:30px;margin:6px 0 10px;font-weight:700}
+.trio p{margin:0;font-size:22px}
+/* chart slide */
+.ch{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:44px;height:100%}
+.ch svg{width:100%;height:100%;display:block}
+.ch svg text{font-family:Roboto,sans-serif;font-size:21px;fill:var(--ink);paint-order:stroke;stroke:var(--m);stroke-width:5px}
+.read{display:flex;flex-direction:column;gap:20px;justify-content:center}
+.read .card{padding:20px 24px;font-size:21px}
+.read b{display:block;font-size:23px;margin-bottom:4px}
+/* bars */
+.bars{display:grid;grid-template-columns:260px minmax(0,1fr) 110px;gap:16px 20px;align-items:center;font-size:23px}
+.bar{height:44px;border:2.5px solid var(--ink);border-radius:10px}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:500}
+ul.chk{list-style:none;padding:0;margin:0;display:grid;gap:22px}
+ul.chk li{padding-left:58px;position:relative;font-size:26px}
+ul.chk li::before{content:"";position:absolute;left:0;top:2px;width:36px;height:36px;border:2.5px dashed var(--ink);border-radius:50%;background:var(--y)}
+ul.chk li::after{content:"";position:absolute;left:11px;top:9px;width:10px;height:17px;border:solid var(--ink);border-width:0 4px 4px 0;transform:rotate(40deg)}
+/* chrome */
+#ui{position:fixed;right:16px;bottom:14px;display:flex;gap:8px;align-items:center;z-index:5;font:14px Roboto,sans-serif;color:#e9ecd9}
+#ui button{font:inherit;color:inherit;background:#3a3c34;border:0;border-radius:22px;min-width:44px;height:44px;padding:0 14px;cursor:pointer}
+#ui button:hover{background:#4c4f44}
+#ui button:focus-visible{outline:2px solid var(--y);outline-offset:2px}
+#notes{position:fixed;left:16px;right:16px;bottom:70px;max-width:760px;margin:auto;background:#fffef2;border:2px dashed var(--ink);border-radius:16px;padding:14px 20px;font:16px/1.5 Roboto,sans-serif;display:none;z-index:5;max-height:40vh;overflow:auto}
+#notes.on{display:block}
+#bar{position:fixed;left:0;bottom:0;height:4px;background:var(--y);transition:width .3s}
+@media(prefers-reduced-motion:reduce){#bar{transition:none}}
+</style>
+</head>
+<body>
+<div id="vp"><div id="stage">
+
+<!-- 1 Portada -->
+<section class="s cover" data-n="Presentamos el proyecto: Jacobi secuencial contra Jacobi paralelo en MATLAB. La pregunta de fondo es si paralelizar vale la pena en una laptop común.">
+  <svg class="doodle" style="left:-40px;top:470px" width="420" height="440" viewBox="0 0 420 440"><g transform="rotate(-26 210 220)"><rect x="60" y="80" width="320" height="300" fill="#fff" stroke="#141414" stroke-width="3"/><g font-family="Caveat,cursive" font-size="40" fill="#141414"><text x="90" y="150">x⁽ᵏ⁺¹⁾ = D⁻¹(b − Rx⁽ᵏ⁾)</text><text x="90" y="220">ρ(D⁻¹R) &lt; 1</text><text x="90" y="290">Sₚ = T₁ / Tₚ</text><text x="90" y="350">ηₚ = Sₚ / p</text></g></g></svg>
+  <svg class="doodle" style="right:250px;top:-30px" width="220" height="300" viewBox="0 0 220 300"><g transform="rotate(-36 110 150)" stroke="#141414" stroke-width="3.5" stroke-linejoin="round"><rect x="80" y="-60" width="60" height="230" fill="#fff"/><path d="M80 170 L110 250 L140 170 Z" fill="#fff"/><path d="M80 170 l10 16 10-16 10 16 10-16 10 16 10-16" fill="none"/><path d="M100 226 L110 250 L120 226 Z" fill="#141414"/></g></svg>
+  <svg class="doodle" style="right:110px;top:420px" width="110" height="140" viewBox="0 0 110 140" stroke="#141414" stroke-width="6" stroke-linecap="round"><path d="M20 20v34M3 37h34M70 50l32-12M30 100v34M14 108l32 18M14 126l32-18"/></svg>
+  <svg class="doodle" style="right:200px;top:650px" width="90" height="90" viewBox="0 0 90 90" stroke="#141414" stroke-width="3"><path d="M30 10v14M10 30h14M14 14l10 10M46 14l-10 10" stroke-dasharray="3 3"/><path d="M34 34 L34 80 L46 68 L56 88 L64 84 L54 64 L70 64 Z" fill="#fff" stroke-linejoin="round"/></svg>
+  <div>
+    <h1 class="disp" style="font-size:116px;line-height:1.04">Paralelización del<br>método de <i>Jacobi</i> para<br>sistemas lineales</h1>
+    <div class="row"><span class="pill m">MA-1006 | Análisis Numérico</span><span class="pill m">Grupo 3</span></div>
+    <div class="row" style="margin-top:22px"><span class="pill w">Arianna Leiton Quesada | C24214</span><span class="pill w">Anabelle Porras Carrillo | A03252</span></div>
+  </div>
+</section>
+
+<!-- 2 Problema -->
+<section class="s" data-n="El problema es resolver sistemas lineales grandes. Jacobi es atractivo porque sus componentes son independientes en cada iteración, pero paralelizar tiene costos. Leer la pregunta completa.">
+  <div class="hd"><h2 class="disp">Problema</h2><p>Resolver <span class="math"><i>Ax</i> = <i>b</i></span> muy grandes</p></div>
+  <div class="bd" style="display:grid;grid-template-columns:minmax(0,1fr) 520px;gap:70px;align-items:center">
+    <div>
+      <div class="pill w" style="margin-bottom:22px">Pregunta de investigación</div>
+      <p class="disp" style="font-size:54px;line-height:1.1">¿Para qué dimensiones del sistema y cuántos procesos la versión paralela de Jacobi logra una aceleración real frente a la secuencial, <i>sin sacrificar la convergencia</i>?</p>
+    </div>
+    <div style="text-align:center">
+      <svg id="mat" width="380" height="380" viewBox="0 0 380 380"></svg>
+      <div class="row" style="justify-content:center;margin-top:18px;gap:14px"><span class="pill">n = 500 a 10 000</span><span class="pill">A densa</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 Modelo -->
+<section class="s" data-n="Separamos A en diagonal y resto. Cada componente nueva usa solo el vector anterior: por eso se pueden repartir las filas entre hilos. La matriz de prueba tiene dominancia diagonal estricta, así que la convergencia está garantizada.">
+  <div class="hd"><h2 class="disp">Modelo</h2><p>Cada componente nuevo depende solo de la iteración anterior.</p></div>
+  <div class="bd">
+    <div class="disp" style="font-size:68px;text-align:center"><i>x</i><sub style="font-size:.5em"><i>i</i></sub><sup style="font-size:.5em">(<i>k</i>+1)</sup> = ( <i>b</i><sub style="font-size:.5em"><i>i</i></sub> − Σ<sub style="font-size:.45em"><i>j</i>≠<i>i</i></sub> <i>a</i><sub style="font-size:.5em"><i>ij</i></sub> <i>x</i><sub style="font-size:.5em"><i>j</i></sub><sup style="font-size:.5em">(<i>k</i>)</sup> ) / <i>a</i><sub style="font-size:.5em"><i>ii</i></sub></div>
+    <div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:30px;align-items:center;margin-top:80px">
+      <div style="text-align:center"><span class="pill">x⁽ᵏ⁾ completo</span><div class="cap" style="margin-top:8px">lo leen todos</div></div>
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px">
+        <div class="card" style="text-align:center;padding:18px;background:var(--y)"><b>Hilo 1</b><div class="cap">filas 1 … n/4</div></div>
+        <div class="card" style="text-align:center;padding:18px;background:var(--y)"><b>Hilo 2</b><div class="cap">filas n/4 … n/2</div></div>
+        <div class="card" style="text-align:center;padding:18px;background:var(--y)"><b>Hilo 3</b><div class="cap">filas n/2 … 3n/4</div></div>
+        <div class="card" style="text-align:center;padding:18px;background:var(--y)"><b>Hilo 4</b><div class="cap">filas 3n/4 … n</div></div>
+      </div>
+      <div style="text-align:center"><span class="pill">x⁽ᵏ⁺¹⁾</span><div class="cap" style="margin-top:8px">se sincroniza</div></div>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:80px;gap:22px">
+      <span class="pill w">Converge si ρ(D⁻¹(L+U)) &lt; 1</span>
+      <span class="pill w">Matriz de prueba: A = rand(n) + n·I</span>
+      <span class="pill w">Dominancia diagonal estricta</span>
+    </div>
+  </div>
+</section>
+
+<!-- 4 Algoritmo -->
+<section class="s" data-n="Las tres versiones hacen el mismo trabajo. La paralela solo cambia for por parfor. El residuo, resaltado, se calcula fuera del parfor en cada iteración: esa es la parte que no se paraleliza.">
+  <div class="hd"><h2 class="disp">Algoritmo</h2><p>Mismo cálculo por componente en las tres versiones; solo cambia quién lo hace.</p></div>
+  <div class="bd" style="padding-top:36px;padding-bottom:30px">
+    <div class="algs">
+      <div><div class="row" style="gap:14px"><span class="pill">Secuencial</span><span class="cap">un hilo, T₁</span></div><pre class="card code">for k = 1:max_iter
+    for i = 1:n
+        x_nuevo(i) = (b(i) - At(:, i).' * x ...
+                      + d(i) * x(i)) / d(i);
+    end
+    x = x_nuevo;
+ 
+<mark class="rs">    R = norm(A * x - b) / norma_b;</mark>
+    iter = k;
+    res_hist(k) = R;
+    if R &lt; tol
+        break;
+    end
+end</pre></div>
+      <div><div class="row" style="gap:14px"><span class="pill">Paralelo</span><span class="cap">pool de hilos, p = 1 a 8</span></div><pre class="card code">for k = 1:max_iter
+    x_nuevo = zeros(n, 1);
+<mark class="pf">    parfor i = 1:n</mark>
+        x_nuevo(i) = (b(i) - At(:, i).' * x ...
+                      + d(i) * x(i)) / d(i);
+    end
+    x = x_nuevo;
+ 
+<mark class="rs">    R = norm(A * x - b) / norma_b;</mark>
+    iter = k;
+    res_hist(k) = R;
+    if R &lt; tol
+        break;
+    end
+end</pre></div>
+      <div><div class="row" style="gap:14px"><span class="pill">Vectorizado</span><span class="cap">referencia de MATLAB</span></div><pre class="card code">for k = 1:max_iter
+    x = x + (b - A * x) ./ d;
+ 
+<mark class="rs">    R = norm(A * x - b) / norma_b;</mark>
+    iter = k;
+    res_hist(k) = R;
+    if R &lt; tol
+        break;
+    end
+end</pre></div>
+    </div>
+    <div class="row" style="margin-top:22px;gap:30px;font-size:21px">
+      <span><mark class="pf" style="padding:2px 10px">parfor</mark> único cambio de la versión paralela</span>
+      <span><mark class="rs" style="padding:2px 10px">residuo R<sub>k</sub></mark> fuera del parfor, en cada iteración: la parte secuencial</span>
+    </div>
+  </div>
+</section>
+
+<!-- 5 Diseño experimental -->
+<section class="s" data-n="Fijamos todo menos n y p. Medimos con un solo hilo para que T1 sea realmente secuencial, y el arranque del pool aparte.">
+  <div class="hd"><h2 class="disp">Experimento</h2><p>7 tamaños × 5 cantidades de hilos, mediana de 3 repeticiones.</p></div>
+  <div class="bd" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px">
+    <div class="card"><div class="pill" style="margin-bottom:18px">Cambiamos</div><p style="margin:0 0 10px">n = 500, 1000, 2000, 4000, 6000, 8000, 10 000</p><p style="margin:0">p = 1, 2, 4, 6, 8 hilos</p></div>
+    <div class="card"><div class="pill" style="margin-bottom:18px">Fijamos</div><p style="margin:0">tolerancia 10⁻¹⁰, x⁽⁰⁾ = 0, máximo 500 iteraciones, semilla 2026, <span class="mono">maxNumCompThreads(1)</span></p></div>
+    <div class="card"><div class="pill" style="margin-bottom:18px">Medimos</div><p style="margin:0">iteraciones, <i>R<sub>k</sub></i>, tiempo <i>T<sub>p</sub></i>, <i>S<sub>p</sub></i> = <i>T</i>₁/<i>T<sub>p</sub></i>, η<sub><i>p</i></sub> = <i>S<sub>p</sub></i>/<i>p</i>, arranque del pool</p></div>
+    <div class="card" style="grid-column:1/-1;background:var(--y);display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+      <b style="margin-right:10px">Equipo</b><span class="pill w">Apple M2: 4 núcleos P + 4 E</span><span class="pill w">8 GB de memoria</span><span class="pill w">MATLAB R2026a + Parallel Computing Toolbox</span><span class="pill w">parpool("Threads", p)</span>
+    </div>
+  </div>
+</section>
+
+<!-- 6 Convergencia -->
+<section class="s" data-n="Primera respuesta: paralelizar no cambia la convergencia. Mismas iteraciones y la solución paralela es idéntica bit a bit a la secuencial. Toda la diferencia está en el tiempo.">
+  <div class="hd"><h2 class="disp">Convergencia</h2><p>No cambia, solo cambia el tiempo.</p></div>
+  <div class="bd"><div class="trio">
+    <div class="card"><div class="big">34</div><div><h3>iteraciones siempre</h3><p>en los 7 tamaños, las 3 versiones y los 5 valores de p</p></div></div>
+    <div class="card" style="background:var(--y)"><div class="big">0</div><div><h3>diferencia exacta</h3><p>‖x<sub>par</sub> − x<sub>sec</sub>‖ = 0: misma operación, otro hilo</p></div></div>
+    <div class="card"><div class="big">10<sup style="font-size:.45em;vertical-align:.9em">−13</sup></div><div><h3>vectorizado: redondeo</h3><p>cambia el orden de las sumas; R<sub>k</sub> final ≈ 5·10⁻¹¹ en todos los casos</p></div></div>
+  </div></div>
+</section>
+
+<!-- 7 La gráfica -->
+<section class="s" data-n="La gráfica central. Eje x: tamaño. Eje y: aceleración; arriba de la línea punteada el paralelo gana. Hasta 6000 nunca gana. Desde 8000 gana apenas con 2 y 4 hilos. Con 8 hilos empeora.">
+  <div class="hd"><h2 class="disp">Gráfica</h2><p>Gana solo desde n ≈ 8000, S<sub>p</sub> = T₁ / T<sub>p</sub>. Sobre la línea punteada, el paralelo es más rápido.</p></div>
+  <div class="bd" style="padding-top:34px;padding-bottom:34px"><div class="ch">
+    <svg id="sp" viewBox="0 0 1000 620" role="img" aria-label="Aceleración contra tamaño del sistema para p = 1, 2, 4, 6 y 8"></svg>
+    <div class="read">
+      <div class="card"><b>n ≤ 6000: nunca gana</b>el costo de repartir y sincronizar supera el trabajo ahorrado</div>
+      <div class="card" style="background:var(--y)"><b>p = 2 y 4: S ≈ 1,1</b>en n = 10 000; eficiencia máxima η₂ ≈ 0,56</div>
+      <div class="card"><b>p = 8 empeora: S = 0,53</b>explicación probable: hilos en núcleos E y más hilos que núcleos</div>
+    </div>
+  </div></div>
+</section>
+
+<!-- 8 Amdahl -->
+<section class="s" data-n="¿Por qué tan poco? El residuo cuesta un producto matriz-vector y no se paraleliza: es el 37 % del tiempo. Amdahl pone techo; lo medido queda debajo por el costo de parfor en cada iteración. Esto es una estimación.">
+  <div class="hd"><h2 class="disp">Ley de Amdahl</h2><p>El residuo es ≈ 37 % del tiempo y no se paraleliza.</p></div>
+  <div class="bd" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:60px">
+    <div>
+      <div class="pill w" style="margin-bottom:24px">Tiempo secuencial, n = 10 000</div>
+      <div style="display:flex;height:96px;border:2.5px solid var(--ink);border-radius:14px;overflow:hidden">
+        <div style="width:37%;background:var(--co);display:grid;place-items:center;font-weight:700;border-right:2.5px solid var(--ink)">1,46 s</div>
+        <div style="flex:1;background:var(--y);display:grid;place-items:center;font-weight:700">2,46 s</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:12px" class="cap"><span>residuo: secuencial</span><span>actualización: paralelizable</span></div>
+      <p style="margin-top:40px;font-size:22px">f ≈ 0,37 se estima de la versión vectorizada (2 productos matriz-vector por iteración). Además, <span class="mono">parfor</span> con un solo hilo ya tarda 22 % más que el secuencial en n = 10 000, y 292 % más en n = 500.</p>
+    </div>
+    <div>
+      <div class="pill w" style="margin-bottom:24px">Techo de Amdahl contra lo medido</div>
+      <div id="amd" class="bars" style="grid-template-columns:90px minmax(0,1fr) 150px"></div>
+      <div class="row cap" style="margin-top:22px;gap:26px"><span><span style="display:inline-block;width:22px;height:14px;background:#fff;border:2px dashed var(--ink);vertical-align:middle"></span> techo</span><span><span style="display:inline-block;width:22px;height:14px;background:var(--co);border:2px solid var(--ink);vertical-align:middle"></span> medido</span><span>con p → ∞: S ≤ 2,7</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 Vectorizado -->
+<section class="s" data-n="Hallazgo adicional: la versión vectorizada le gana a todas, incluso con un solo hilo. En MATLAB, vectorizar rinde más que paralelizar por componentes.">
+  <div class="hd"><h2 class="disp">Vectorizar rinde más</h2><p>Con un solo hilo, la versión vectorizada es la más rápida en todos los tamaños.</p></div>
+  <div class="bd" style="display:flex;flex-direction:column;justify-content:center">
+    <div class="pill w" style="align-self:flex-start;margin-bottom:30px">Tiempo total, n = 10 000 (s)</div>
+    <div id="tv" class="bars"></div>
+  </div>
+</section>
+
+<!-- 10 Conclusiones -->
+<section class="s" data-n="Respondemos la pregunta en una frase: en un M2 con 8 GB, Jacobi paralelo apenas gana desde n de 8000 con 2 o 4 hilos, sin cambiar la convergencia.">
+  <div class="hd"><h2 class="disp">Conclusiones</h2><p>En un M2 con 8 GB, paralelizar Jacobi por componentes rinde poco.</p></div>
+  <div class="bd" style="display:grid;grid-template-columns:minmax(0,1fr) 440px;gap:60px">
+    <ul class="chk">
+      <li>La convergencia no cambia: mismas 34 iteraciones y solución idéntica.</li>
+      <li>Hay aceleración real solo desde n ≈ 8000 y con p = 2 o 4: S ≈ 1,1.</li>
+      <li>Más hilos no ayuda: con p = 8 el tiempo casi se duplica.</li>
+      <li>El límite es la parte secuencial (residuo) más el costo de sincronizar en cada iteración.</li>
+      <li>En MATLAB, vectorizar supera a paralelizar por componentes.</li>
+    </ul>
+    <div class="card" style="background:var(--y);align-self:start">
+      <div class="pill w" style="margin-bottom:20px">Trabajo futuro</div>
+      <p style="margin:0 0 14px">Calcular el residuo en O(n) con D(x⁽ᵏ⁺¹⁾ − x⁽ᵏ⁾)</p>
+      <p style="margin:0 0 14px">Repetir en un Xeon de núcleos homogéneos</p>
+      <p style="margin:0">Probar matrices dispersas y n mayores</p>
+    </div>
+  </div>
+</section>
+
+<!-- 11 Gracias -->
+<section class="s cover" data-n="Cierre y preguntas.">
+  <svg class="doodle" style="left:120px;top:120px" width="110" height="140" viewBox="0 0 110 140" stroke="#141414" stroke-width="6" stroke-linecap="round"><path d="M20 20v34M3 37h34M70 50l32-12M30 100v34M14 108l32 18M14 126l32-18"/></svg>
+  <svg class="doodle" style="right:140px;bottom:90px" width="300" height="300" viewBox="0 0 300 300"><g transform="rotate(14 150 150)"><rect x="40" y="40" width="220" height="220" fill="#fff" stroke="#141414" stroke-width="3"/><text x="70" y="140" font-family="Caveat,cursive" font-size="54">Sₚ ≈ 1,1</text><text x="70" y="210" font-family="Caveat,cursive" font-size="54">n ≥ 8000</text></g></svg>
+  <div>
+    <div class="kick">Jacobi secuencial y paralelo</div>
+    <h1 class="disp">¡Gracias!</h1>
+    <div class="row"><span class="pill m">¿Preguntas?</span><span class="pill m">MA-1006 | Grupo 3</span></div>
+    <div class="row" style="margin-top:22px"><span class="pill w">Arianna Leiton Quesada</span><span class="pill w">Anabelle Porras Carrillo</span></div>
+  </div>
+</section>
+
+</div></div>
+<div id="notes"></div>
+<div id="ui"><span id="ct"></span><button id="nt" aria-label="Notas del expositor">Notas</button><button id="pv" aria-label="Anterior">‹</button><button id="nx" aria-label="Siguiente">›</button><button id="fs" aria-label="Pantalla completa">⛶</button></div>
+<div id="bar"></div>
+<script>
+{
+const S=[...document.querySelectorAll('.s')],st=document.getElementById('stage');
+let cur=0;
+const fit=()=>{const k=Math.min(innerWidth/1600,innerHeight/900);st.style.transform=`scale(${k})`};
+addEventListener('resize',fit);fit();
+const go=i=>{cur=Math.max(0,Math.min(S.length-1,i));S.forEach((s,j)=>s.classList.toggle('on',j===cur));
+  document.getElementById('ct').textContent=`${cur+1} / ${S.length}`;
+  document.getElementById('bar').style.width=`${(cur+1)/S.length*100}%`;
+  document.getElementById('notes').textContent=S[cur].dataset.n||'';
+  if(location.hash!=='#d'+(cur+1))history.replaceState(null,'','#d'+(cur+1));};
+const fromHash=()=>{const m=/^#d(\d+)$/.exec(location.hash);go(m?+m[1]-1:0)};
+addEventListener('hashchange',fromHash);
+addEventListener('keydown',e=>{if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();go(cur+1)}
+  else if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();go(cur-1)}
+  else if(e.key==='Home')go(0);else if(e.key==='End')go(S.length-1);
+  else if(e.key==='n'||e.key==='N')document.getElementById('notes').classList.toggle('on')});
+document.getElementById('nx').onclick=()=>go(cur+1);
+document.getElementById('pv').onclick=()=>go(cur-1);
+document.getElementById('nt').onclick=()=>document.getElementById('notes').classList.toggle('on');
+document.getElementById('fs').onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}};
+let tx=null;addEventListener('touchstart',e=>{tx=e.touches[0].clientX},{passive:true});
+addEventListener('touchend',e=>{if(tx===null)return;const d=e.changedTouches[0].clientX-tx;if(Math.abs(d)>50)go(cur+(d<0?1:-1));tx=null});
+
+/* matriz: diagonal en coral */
+const N=10,c=36;let m='';
+for(let i=0;i<N;i++)for(let j=0;j<N;j++)m+=`<rect x="${10+j*c}" y="${10+i*c}" width="${c-4}" height="${c-4}" rx="5" fill="${i===j?'#ff7f6b':'#f2fc9c'}" stroke="#141414" stroke-width="2"/>`;
+document.getElementById('mat').innerHTML=m;
+
+/* gráfica principal: datos de aceleracion.csv */
+const n=[500,1000,2000,4000,6000,8000,10000];
+const L=[
+ {p:1,v:[.255,.338,.492,.672,.701,.770,.823],c:'#8b8f84',w:3,dy:6},
+ {p:6,v:[.031,.076,.219,.792,.927,.992,.984],c:'#8b8f84',w:3,dy:10},
+ {p:8,v:[.023,.083,.377,.659,.696,.487,.535],c:'#f4a93a',w:6,dy:6},
+ {p:4,v:[.043,.377,.667,.868,.893,1.012,1.113],c:'#141414',w:6,dy:14},
+ {p:2,v:[.185,.455,.696,.815,.894,1.011,1.129],c:'#ff7f6b',w:6,dy:-12}];
+const W=1000,H=620,ml=70,mr=90,mt=20,mb=70,X=x=>ml+x/10000*(W-ml-mr),Y=y=>mt+(1-y/1.2)*(H-mt-mb);
+let g='';
+for(let y=0;y<=1.2001;y+=.2)g+=`<line x1="${ml}" x2="${W-mr}" y1="${Y(y)}" y2="${Y(y)}" stroke="#141414" stroke-opacity=".12"/><text x="${ml-14}" y="${Y(y)+6}" text-anchor="end">${y.toFixed(1).replace('.',',')}</text>`;
+[2000,4000,6000,8000,10000].forEach(x=>g+=`<text x="${X(x)}" y="${H-mb+32}" text-anchor="middle">${x.toLocaleString('es-CR')}</text>`);
+g+=`<text x="${(ml+W-mr)/2}" y="${H-8}" text-anchor="middle">tamaño del sistema n</text>`;
+g+=`<line x1="${ml}" x2="${W-mr}" y1="${Y(1)}" y2="${Y(1)}" stroke="#141414" stroke-width="2.5" stroke-dasharray="9 7"/>`;
+g+=`<rect x="${X(7300)}" y="${Y(1.2)}" width="${X(10000)-X(7300)+20}" height="${Y(1)-Y(1.2)}" fill="#f2fc9c" opacity=".8"/>`;
+L.forEach(s=>{const d=s.v.map((v,i)=>`${i?'L':'M'}${X(n[i]).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+ g+=`<path d="${d}" fill="none" stroke="${s.c}" stroke-width="${s.w}" stroke-linejoin="round" stroke-linecap="round"/>`;
+ s.v.forEach((v,i)=>g+=`<circle cx="${X(n[i])}" cy="${Y(v)}" r="${s.w>4?6:4}" fill="${s.c}" stroke="#cff8e3" stroke-width="2"/>`);
+ g+=`<text x="${X(10000)+14}" y="${Y(s.v[6])+s.dy}" style="font-weight:${s.w>4?700:400}">p = ${s.p}</text>`});
+g+=`<text x="${X(500)}" y="${Y(1)-14}">el paralelo gana ↑</text>`;
+g+=`<path d="M${X(5600)} ${Y(1.13)} L${X(7880)} ${Y(1.025)}" stroke="#141414" stroke-width="2" fill="none"/><text x="${X(5500)}" y="${Y(1.13)+6}" text-anchor="end">n ≈ 8000: S ≥ 1 con p = 2 y 4</text>`;
+document.getElementById('sp').innerHTML=g;
+
+/* Amdahl */
+const A=[{k:'p = 2',t:1.46,m:1.13},{k:'p = 4',t:1.90,m:1.11}],mx=2;
+document.getElementById('amd').innerHTML=A.map(a=>`<b>${a.k}</b><div style="position:relative;height:84px"><div class="bar" style="position:absolute;top:0;height:38px;width:${a.t/mx*100}%;background:#fff;border-style:dashed"></div><div class="bar" style="position:absolute;bottom:0;height:38px;width:${a.m/mx*100}%;background:#ff7f6b"></div></div><div class="num">≤ ${a.t.toFixed(2).replace('.',',')}<br>${a.m.toFixed(2).replace('.',',')}</div>`).join('');
+
+/* tiempos n = 10 000 */
+const T=[{k:'Vectorizado',t:2.91,c:'#a8d46f'},{k:'Paralelo, p = 2',t:3.48,c:'#ff7f6b'},{k:'Paralelo, p = 4',t:3.53,c:'#ff7f6b'},{k:'Secuencial',t:3.92,c:'#f2fc9c'},{k:'Paralelo, p = 8',t:7.34,c:'#f4a93a'}];
+document.getElementById('tv').innerHTML=T.map(r=>`<span>${r.k}</span><div class="bar" style="width:${r.t/7.34*100}%;background:${r.c}"></div><span class="num">${r.t.toFixed(2).replace('.',',')} s</span>`).join('');
+
+fromHash();
+}
+</script>
+</body>
+</html>
