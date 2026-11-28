@@ -1,9 +1,9 @@
-%% experimentos_extra.m — Experimentos complementarios (MA-1006, Grupo 3)
-% Repite el experimento principal con más repeticiones y agrega dos experimentos
-% nuevos. Ejecutar completo con "Run" desde la carpeta src/.
+%% principal.m — Experimento de Jacobi secuencial y paralelo (MA-1006, Grupo 3)
+% Compara las versiones secuencial, paralela (parfor) y vectorizada del método
+% de Jacobi. Ejecutar completo con "Run" desde la carpeta src/.
 %
-%   Exp. 1  Mismas tres versiones de main.mlx, con 10 repeticiones:
-%           mediana y rango intercuartílico (Q1–Q3) de cada tiempo.
+%   Exp. 1  Las tres versiones con residuo completo ||Ax - b||_2 / ||b||_2 y
+%           10 repeticiones: mediana y rango intercuartílico (Q1–Q3) del tiempo.
 %   Exp. 2  Sobrecosto de una llamada a parfor, separado del cálculo útil:
 %           parfor vacío, parfor que reparte At(:, i), y parfor que lee de
 %           parallel.pool.Constant (ver sobrecosto_parfor.m).
@@ -16,13 +16,14 @@
 %           ../resultados/<equipo>/tiempo_pool.csv
 %           ../figs/<equipo>_*.png
 %
-% Tiempo estimado: unos 30 min en el M2. En el Ryzen puede tardar el doble.
+% Tiempo estimado: unos 30 min en el Apple M2.
+% Cada ejecución sobrescribe los CSV y las figuras de ese equipo.
 
 clear; clc; close all;
 
 %% 0. Configuración (lo único que se cambia entre equipos)
-equipo  = "mac";                  % "mac" o "pc": nombre de la carpeta de salida
-lista_p = [1 2 4 6 8];            % mac: [1 2 4 6 8]   pc: [1 2 4 6 8 10 12]
+equipo  = "mac";                  % carpeta de salida y prefijo de las figuras
+lista_p = [1 2 4 6 8];            % hilos a probar (M2: 4 + 4 núcleos)
 lista_n = [500 1000 2000 4000 6000 8000 10000];
 reps    = 10;                     % repeticiones por medición (Exp. 1 y 3)
 reps_s  = 5;                      % repeticiones del Exp. 2 (cada una = 34 llamadas)

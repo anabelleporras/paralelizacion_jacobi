@@ -14,78 +14,91 @@ sacrificar la convergencia, en un procesador de 8 núcleos heterogéneos (4 de r
 eficiencia) con 8 GB de memoria?
 
 ## Requisitos
-- MATLAB con Parallel Computing Toolbox (se usó R2026a en la Mac y R2026b en la PC).
+- MATLAB con Parallel Computing Toolbox (se usó R2026a en macOS).
 - No se necesita ningún otro toolbox: los cuartiles se calculan con `cuartiles.m`.
 - Memoria: con n = 10 000 la matriz A ocupa 0,8 GB y su transpuesta otro tanto.
 
 ## Cómo reproducir
-Abrir MATLAB en la carpeta `src/`.
+1. Abrir MATLAB en la carpeta `src/`.
+2. Revisar la sección 0 de `principal.m` (`equipo` y `lista_p`).
+3. Ejecutar `principal.m` completo con **Run**. El tiempo estimado en el Apple M2 es de unos 30 minutos.
 
-1. **Experimento principal:** ejecutar `main.mlx`. Valida las tres versiones con n = 500, mide
-   tiempo, aceleración y eficiencia, y escribe `resultados.csv`, `aceleracion.csv` y
-   `tiempo_pool.csv`. Fijar antes `lista_p` según el equipo (ver tabla de equipos).
-2. **Experimentos complementarios:** ejecutar `experimentos_extra.m` después de fijar `equipo` y
-   `lista_p` en la sección 0. Escribe en `resultados/<equipo>/` y guarda las figuras en `figs/`.
+El script valida las versiones con residuo barato (n = 500), corre los tres experimentos, escribe los CSV en
+`resultados/<equipo>/` y guarda las figuras en `figs/`. No requiere otros ajustes manuales.
 
-Ninguno requiere ajustes manuales fuera de esos parámetros.
+**Cada ejecución sobrescribe los CSV y las figuras de ese equipo.** Para conservar los resultados
+publicados, cambiar el valor de `equipo` antes de volver a correrlo. Los tiempos varían entre
+ejecuciones y equipos.
 
-## Parámetros comunes
+## Equipo usado
+| Elemento | Valor |
+|---|---|
+| Procesador | Apple M2: 4 núcleos de rendimiento + 4 de eficiencia |
+| Memoria | 8 GB unificada |
+| MATLAB | R2026a |
+| `equipo` | `"mac"` |
+| `lista_p` | `[1 2 4 6 8]` |
+
+## Parámetros
 | Parámetro | Valor |
 |---|---|
 | Matriz de prueba | `A = rand(n) + n*eye(n)` (dominancia diagonal estricta) |
 | Solución exacta | `x = ones(n, 1)`, `b = A*x` |
 | Vector inicial | `x0 = zeros(n, 1)` |
-| Tolerancia | `R_k = ‖Ax − b‖₂ / ‖b‖₂ < 1e-10` |
+| Tolerancia | `R_k < 1e-10` |
 | Máximo de iteraciones | 500 |
 | Semilla | `rng(2026)` |
 | Tamaños | n = 500, 1000, 2000, 4000, 6000, 8000, 10 000 |
-| Hilos del cliente | `maxNumCompThreads(1)`, para que T₁ sea secuencial |
-| Pool | `parpool("Threads", p)` |
-| Repeticiones | 3 en `main.mlx` (mediana); 10 en `experimentos_extra.m` (mediana y Q1–Q3) |
+| Hilos del cliente | `maxNumCompThreads(1)` |
+| Pool | `parpool("Threads", p)`, con una llamada de calentamiento (n = 50) por pool |
+| Repeticiones, experimentos 1 y 3 | 10 (mediana y Q1–Q3) |
+| Repeticiones, experimento 2 | 5 series de 34 llamadas a `parfor` (mediana) |
 
-## Equipos
-| | Mac (equipo principal) | PC (experimento complementario) |
-|---|---|---|
-| Procesador | Apple M2: 4 núcleos de rendimiento + 4 de eficiencia | AMD Ryzen 5 7535HS: 6 núcleos, 12 hilos |
-| Memoria | 8 GB unificada | 8 GB (7,32 GB utilizables) |
-| MATLAB | R2026a | R2026b |
-| `lista_p` | `[1 2 4 6 8]` | `[1 2 4 6 8 10 12]` |
+## Experimentos
+1. **Residuo completo:** versiones secuencial, paralela y vectorizada con
+   `R_k = ‖Ax − b‖₂ / ‖b‖₂`. En la versión paralela el residuo se calcula fuera del `parfor`.
+2. **Sobrecosto de `parfor`:** tiempo por llamada con un cuerpo casi vacío, con un cuerpo que
+   extrae `At(:, i)` y con uno que lee la columna desde `parallel.pool.Constant`. Los dos últimos
+   incluyen la copia de la columna, así que no miden sobrecosto puro.
+3. **Residuo barato:** versiones `*_rd.m`, con el residuo `D(x⁽ᵏ⁺¹⁾ − x⁽ᵏ⁾)`, O(n). En la versión
+   paralela se acumula dentro del `parfor`. El criterio va una iteración atrasado.
+
+La aceleración `S_p = T_1 / T_p` usa como `T_1` la versión secuencial con el mismo tipo de
+residuo. La eficiencia es `η_p = S_p / p`.
 
 ## Archivos
 ### Código (`src/`)
 | Archivo | Qué hace |
 |---|---|
-| `main.mlx` | Experimento principal: validación, tiempos, aceleración, eficiencia y gráficas |
-| `experimentos_extra.m` | Experimentos 1 a 3 (ver abajo) |
+| `principal.m` | Archivo principal: validación, experimentos 1 a 3, tablas y figuras |
 | `generar_sistema.m` | Construye A, b y la solución exacta |
 | `jacobi_seq.m` | Jacobi secuencial con ciclo sobre las componentes |
 | `jacobi_par.m` | Jacobi paralelo con `parfor`; residuo fuera del `parfor` |
 | `jacobi_vec.m` | Jacobi vectorizado (referencia) |
-| `jacobi_seq_rd.m`, `jacobi_par_rd.m`, `jacobi_vec_rd.m` | Las mismas tres versiones con residuo barato `D(x⁽ᵏ⁺¹⁾ − x⁽ᵏ⁾)`, O(n) |
-| `sobrecosto_parfor.m` | Mide el costo de una llamada a `parfor` sin el cálculo útil |
-| `medir.m`, `medir_rep.m` | Repiten una corrida y devuelven la mediana o todos los tiempos |
+| `jacobi_seq_rd.m`, `jacobi_par_rd.m`, `jacobi_vec_rd.m` | Las mismas tres versiones con residuo barato |
+| `sobrecosto_parfor.m` | Mide el costo por llamada a `parfor` (experimento 2) |
+| `medir_rep.m` | Repite una corrida y devuelve todos los tiempos |
 | `cuartiles.m` | Q1, mediana y Q3 sin toolboxes adicionales |
-| `fila.m` | Arma una fila de la tabla de resultados |
+| `medir.m`, `fila.m` | Auxiliares de una versión anterior; `principal.m` no los usa |
 
-### Experimentos complementarios
-1. **Más repeticiones:** las tres versiones originales con 10 repeticiones, mediana y rango
-   intercuartílico.
-2. **Sobrecosto de `parfor`:** tiempo por llamada con un cuerpo vacío, con un cuerpo que solo
-   reparte `At(:, i)` y con uno que lee la matriz de `parallel.pool.Constant`.
-3. **Residuo barato:** las versiones `*_rd.m`. El residuo se calcula dentro del `parfor`, así que
-   la fracción secuencial deja de ser un producto matriz-vector. Se espera una iteración más
-   (35 en lugar de 34), porque el residuo corresponde al iterado anterior.
+### Resultados (`resultados/mac/`)
+| Archivo | Contenido |
+|---|---|
+| `exp1_exp3_tiempos.csv` | Todas las versiones: tiempos (s), iteraciones, residuo, error frente a la solución exacta y `‖x − x_sec‖₂` |
+| `exp1_exp3_aceleracion.csv` | Solo la versión paralela, con `T1`, `Sp` y `eta` |
+| `exp2_sobrecosto.csv` | Tiempo por llamada a `parfor` (ms) y creación de la `Constant` (s) |
+| `tiempo_pool.csv` | Arranque de cada pool (s); la sesión ya había abierto un pool en la validación |
 
-### Resultados
-| Archivo | Equipo | Contenido |
-|---|---|---|
-| `src/resultados_mac.csv`, `src/aceleracion_mac.csv`, `src/tiempo_pool_mac.csv` | Mac | Experimento principal |
-| `src/resultados.csv`, `src/aceleracion.csv`, `src/tiempo_pool.csv` | PC | Experimento principal |
-| `resultados/<equipo>/` | según la carpeta | Experimentos complementarios |
-| `figs/` | según el prefijo | Figuras de los experimentos complementarios |
+### Figuras (`figs/`)
+| Archivo | Contenido |
+|---|---|
+| `mac_aceleracion_residuos.png` | Aceleración con residuo completo y barato |
+| `mac_tiempos_iqr.png` | Tiempos con residuo completo, mediana y Q1–Q3 |
+| `mac_sobrecosto_parfor.png` | Sobrecosto de `parfor` con p = 4 |
 
 ### Documentos (`doc/`)
-- `Presentacion_Jacobi_Paralelo.html`: presentación de la exposición del 24 de noviembre.
+- `Presentacion_Jacobi_Paralelo.html`: presentación de la exposición del 24 de noviembre. Muestra
+  resultados preliminares; las cifras finales son las de `resultados/mac/`.
 
 ## Uso de herramientas de IA
 Parte del código y de la planificación de los experimentos se desarrolló con apoyo de Claude
