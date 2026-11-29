@@ -1,0 +1,597 @@
+% Artículo MA-1006, Grupo 3. Compilar con pdfLaTeX (dos pasadas) o latexmk -pdf.
+% Las figuras se buscan en figs/ (o ../figs/ si este archivo está en doc/).
+\documentclass[11pt,letterpaper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish,es-tabla,es-noshorthands,es-nodecimaldot]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,float}
+\usepackage[font=small,labelfont=bf,labelsep=period]{caption}
+\usepackage{enumitem}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figs/}{../figs/}}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\norma}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\xpar}{x_{\mathrm{par}}}
+\newcommand{\xsec}{x_{\mathrm{sec}}}
+\newcommand{\xvec}{x_{\mathrm{vec}}}
+\newcommand{\pef}{p_{\mathrm{ef}}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\bfseries Paralelización por componentes del método de Jacobi en MATLAB:
+aceleración, convergencia y costo en un procesador Apple M2}
+\author{Arianna Camile Leiton Quesada \and Anabelle Porras Carrillo}
+\date{Universidad de Costa Rica \textperiodcentered{} MA-1006, II ciclo 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Este estudio determina para qué tamaños de sistema $n$ y cuántos hilos $p$ la versión paralela del
+método de Jacobi, implementada por componentes con \code{parfor} en MATLAB, es más rápida que la
+secuencial sin alterar la convergencia. Las pruebas se realizaron en un Apple M2 con 4 núcleos
+de rendimiento, 4 de eficiencia y 8\,GB de memoria. Se usaron matrices densas diagonalmente
+dominantes con $n$ entre 500 y 10\,000, $p \in \{1, 2, 4, 6, 8\}$, un \emph{pool} de hilos y 10
+repeticiones por caso. Se compararon las versiones secuencial, paralela y vectorizada, con el
+residuo calculado de forma completa y mediante la actualización de Jacobi, de costo $O(n)$. La
+paralelización conservó la convergencia: las soluciones secuencial y paralela coincidieron
+exactamente. Ninguna de las 70 configuraciones paralelas alcanzó $S_p > 1$; el máximo fue $0{,}96$
+($n = 10\,000$, $p = 4$). El residuo barato redujo los tiempos para $n \ge 2000$, pero no produjo
+aceleración paralela. La versión vectorizada fue la más rápida en todos los tamaños. En las
+condiciones estudiadas, paralelizar por componentes con \code{parfor} no compensó su costo.
+
+\medskip\noindent
+\textbf{Palabras clave:} método de Jacobi, paralelización, \code{parfor}, aceleración, ley de
+Amdahl, núcleos heterogéneos, MATLAB.
+\end{abstract}
+
+\section{Introducción}
+Jacobi es el método iterativo clásico más fácil de paralelizar, pero que sea paralelizable no
+garantiza que paralelizar valga la pena en una máquina concreta. Cada componente nuevo depende
+solo de la iteración anterior, así que las $n$ componentes pueden calcularse a la vez; el costo es
+que hay que sincronizar en cada iteración y repartir los datos entre trabajadores.
+
+En un equipo de escritorio o portátil ese costo no es despreciable. Con \code{parfor}, MATLAB debe
+preparar el lazo, repartir el trabajo y, en un \emph{pool} de procesos, copiar o transferir datos a
+cada trabajador; la documentación de MathWorks recomienda un \emph{pool} de hilos cuando se quiere
+menos memoria, planificación más rápida y menor costo de transferencia~\cite{mwpool}.
+
+\subsection{Antecedentes}
+Los antecedentes muestran que Jacobi se paraleliza bien en principio, pero que la sincronización
+en cada iteración limita la aceleración, que el tipo de \emph{pool} y la versión vectorizada de
+MATLAB condicionan el resultado y que la ley de Amdahl ya se extendió a núcleos asimétricos. La
+Tabla~\ref{tab:antecedentes} resume los estudios sobre Jacobi paralelo y sus variantes.
+
+\begin{table}[H]
+\centering\small
+\caption{Comparación de estudios previos.}\label{tab:antecedentes}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}YY@{}}
+\toprule
+Trabajo & Qué hizo & Aporte para este estudio\\
+\midrule
+Margaris, Souravlas y Roumeliotis~\cite{margaris} &
+Jacobi paralelo con MPI en un cluster de estaciones; mide la aceleración frente al caso secuencial &
+Es el diseño de comparación más cercano (secuencial contra paralelo), pero con paso de mensajes y no memoria compartida\\
+\addlinespace
+Bethune, Bull, Dingle y Higham~\cite{bethune} &
+Jacobi asíncrono en MPI, SHMEM y OpenMP, hasta 32\,768 procesos &
+Muestra el costo de sincronizar en cada iteración a gran escala\\
+\addlinespace
+Wolfson-Pou y Chow~\cite{wolfson} &
+Modela Jacobi asíncrono; puede reducir el residuo aunque un proceso sea más lento &
+Relevante si los núcleos tienen velocidades distintas y para el trabajo futuro\\
+\addlinespace
+Ahmadi et al.~\cite{ahmadi} &
+Combina la convergencia de Gauss--Seidel con la estructura paralela de Jacobi; en un problema de flujo de potencia reporta ejecuciones hasta 87 veces más rápidas que con Gauss--Seidel &
+Contraste para la discusión de Gauss--Seidel\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Planteamiento del problema}
+Paralelizar Jacobi parece una ganancia segura, pero en una máquina concreta la ganancia depende
+del tamaño del sistema, del número de procesos y del costo de coordinarlos, y ese compromiso no
+está cuantificado para MATLAB sobre núcleos heterogéneos. La literatura sobre Jacobi paralelo se
+concentra en MPI, OpenMP y clusters. En la búsqueda que realizamos no encontramos un estudio que
+mida, en MATLAB y sobre un SoC (System on a Chip) portátil con núcleos heterogéneos, a partir de qué tamaño conviene
+usar \code{parfor} y cuánto del límite teórico se alcanza.
+
+Hay tres fuentes de incertidumbre que el problema debe separar:
+\begin{enumerate}
+  \item \textbf{Sobrecosto fijo frente a trabajo útil.} Si el trabajo por iteración es pequeño,
+  lanzar y sincronizar el lazo paralelo puede costar más que el cálculo que reparte.
+  \item \textbf{Núcleos desiguales.} Los 4 núcleos de eficiencia aportan menos que los 4 de
+  rendimiento, de modo que la aceleración puede estancarse después de $p = 4$.
+  \item \textbf{Ancho de banda de memoria compartido.} Jacobi lee toda la matriz en cada
+  iteración, por lo que la memoria puede limitar la aceleración antes que el cómputo.
+\end{enumerate}
+
+\noindent\textbf{Pregunta de investigación:} ¿Para qué dimensiones del sistema y para qué
+cantidad de procesos la implementación paralela del método de Jacobi obtiene una aceleración real
+respecto a la implementación secuencial, sin sacrificar la convergencia, en un procesador de 8
+núcleos heterogéneos (4 de rendimiento y 4 de eficiencia) con 8\,GB de memoria?
+
+\subsection{Objetivos}
+\textbf{General:} evaluar el desempeño de una implementación paralela del método de Jacobi frente a
+una secuencial en sistemas diagonalmente dominantes de tamaño creciente.
+
+\noindent\textbf{Específicos:}
+\begin{enumerate}
+  \item Implementar Jacobi secuencial (con ciclos) y Jacobi paralelo por componentes (con
+  \code{parfor}), con los mismos criterios de parada.
+  \item Verificar que ambas versiones producen soluciones equivalentes, comparando el residuo
+  relativo $R_k$ y el error frente a la solución exacta $x^* = \code{ones(n,1)}$.
+  \item Medir tiempo de ejecución, aceleración $S_p$ y eficiencia $\eta_p$ al variar el tamaño $n$
+  y el número de procesos $p$.
+  \item Estimar el costo de paralelizar (arranque del \emph{pool} y llamadas a \code{parfor}) y
+  compararlo con el límite de la ley de Amdahl.
+\end{enumerate}
+
+\subsection{Hipótesis}
+Para $n$ pequeño, el sobrecosto de comunicación y sincronización domina y se espera $S_p < 1$. Al
+crecer $n$, el trabajo por iteración (proporcional a $n^2$ en matrices densas) supera al sobrecosto
+y debería aparecer un tamaño de corte, cercano a $n = 4000$, con $S_p > 1$.
+
+Se espera además que la aceleración crezca hasta $p = 4$ y luego mejore poco o empeore, porque los
+procesos adicionales corren en núcleos de eficiencia más lentos. El ancho de banda de memoria
+compartido también limita la aceleración, ya que Jacobi lee toda la matriz en cada iteración. La
+Tabla~\ref{tab:variables} resume las variables del experimento; en este estudio, $p$ es el número
+de hilos del \emph{pool}.
+
+\begin{table}[H]
+\centering\small
+\caption{Variables del experimento.}\label{tab:variables}
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Tipo & Variables\\
+\midrule
+Independientes & tamaño $n$; número de hilos $p \in \{1, 2, 4, 6, 8\}$; versión; criterio de residuo\\
+Controladas & tolerancia, $x^{(0)}$, máximo de iteraciones, semilla aleatoria, hardware y versión de MATLAB\\
+Dependientes & iteraciones, $R_k$, tiempo $T_p$, $S_p$, $\eta_p$, tiempo de sobrecosto\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Alcance}
+El estudio se limita a matrices densas diagonalmente dominantes con $n$ entre 500 y 10\,000, por la
+memoria disponible. No compara implementaciones que hagan cantidades de trabajo distintas, y trata
+Gauss--Seidel solo como contraste conceptual.
+
+\subsection{Justificación de su relevancia}
+Esta investigación es relevante porque convierte una intuición muy extendida (``más núcleos, más
+velocidad'') en una decisión respaldada por mediciones. Jacobi es el método iterativo más natural
+de paralelizar y se usa tanto de forma directa como suavizador en métodos multimallas, en su
+versión ponderada~\cite[cap.~13]{saad}, y como base de variantes híbridas~\cite{ahmadi}, pero su
+ganancia real depende del tamaño del sistema, del número de procesos y del costo de coordinarlos.
+Quien usa \code{parfor} en un SoC portátil suele suponer que más trabajadores significan más velocidad;
+si el sobrecosto domina, el resultado es un código más lento y, con un \emph{pool} de procesos, con
+más memoria ocupada por las copias de los datos~\cite{mwpool}.
+
+La relevancia está acotada: los resultados valen para este procesador, esta versión de MATLAB y
+este tipo de matriz, y no deben extrapolarse a otros equipos sin repetir las mediciones.
+
+\section{Marco teórico}
+El comportamiento del Jacobi paralelo queda determinado por tres piezas: la convergencia del
+método (que no depende de $p$), el costo por iteración (que es casi todo memoria) y el modelo de
+aceleración con su sobrecosto.
+
+\subsection{Convergencia de Jacobi}
+Con $A = D + L + U$, la iteración es
+\begin{equation}
+  x^{(k+1)} = G\,x^{(k)} + D^{-1}b, \qquad G = -D^{-1}(L + U).
+\end{equation}
+Converge para cualquier $x^{(0)}$ si y solo si $\rho(G) < 1$, y la dominancia diagonal estricta por
+filas es una condición suficiente~\cite{darve,saad}. Para dominancia estricta por filas, la norma
+infinito de $G$ da una cota explícita del error:
+\begin{equation}
+  \norma{G}_\infty = \max_i \frac{\sum_{j \ne i} |a_{ij}|}{|a_{ii}|} < 1, \qquad
+  \norma{x^{(k)} - x^*}_\infty \le \norma{G}_\infty^{k}\, \norma{x^{(0)} - x^*}_\infty .
+\end{equation}
+Para la matriz de prueba $A = \mathrm{rand}(n) + n I$, cada fila tiene fuera de la diagonal una suma
+cercana a $n/2$ y una diagonal cercana a $n$, así que $\norma{G}_\infty \approx 0{,}5$ para
+cualquier $n$. Eso implica que el número de iteraciones es pequeño (del orden de decenas para
+tolerancias entre $10^{-10}$ y $10^{-12}$) y casi independiente de $n$. Las corridas lo confirman:
+con residuo completo se requieren 34 iteraciones para todo $n$, y el error relativo ($5{,}2$ a
+$5{,}8 \times 10^{-11}$) es cercano a $0{,}5^{34} = 5{,}8 \times 10^{-11}$.
+
+\subsection{Costo por iteración y límite de memoria}
+Una iteración con matriz densa hace un producto matriz-vector: unas $2n^2$ operaciones de punto
+flotante y lectura de $n^2$ números de 8 bytes. La intensidad aritmética resulta de
+$2n^2 / 8n^2 = 0{,}25$ flop por byte, es decir, el método está limitado por el ancho de banda de
+memoria y no por el cómputo. Con $n = 10\,000$, $A$ ocupa $0{,}8$\,GB.
+
+Para situar ese límite: Hübner et al.~\cite{hubner} miden con STREAM hasta 78\,GB/s de ancho de
+banda de CPU en el M2, sobre un pico teórico de 100\,GB/s. Leer $0{,}8$\,GB a 78\,GB/s toma unos
+10\,ms, que sería el piso de una iteración para $n = 10\,000$ sin importar cuántos núcleos se usen.
+La versión vectorizada con un hilo y residuo barato tarda cerca de 39\,ms por iteración con
+$n = 10\,000$, unos 20\,GB/s sobre $A$. Esta medición no permite afirmar que se saturara el ancho
+de banda.
+
+\subsection{Aceleración, eficiencia y ley de Amdahl}
+Con $T_1$ el tiempo secuencial y $T_p$ el tiempo con $p$ procesos:
+\begin{equation}
+  S_p = \frac{T_1}{T_p}, \qquad \eta_p = \frac{S_p}{p}, \qquad
+  S_p \le \frac{1}{s + (1 - s)/p},
+\end{equation}
+donde $s$ es la fracción secuencial (cálculo del residuo y del criterio de parada fuera del
+\code{parfor}). Esa cota ignora el sobrecosto; como referencia teórica se tiene el modelo ampliado
+\begin{equation}
+  T_p(n) = T_s(n) + \frac{T_{\mathrm{par}}(n)}{\pef} + T_o(n, p),
+\end{equation}
+con $T_o$ el sobrecosto de lanzar el lazo y sincronizar en cada iteración, más la distribución de
+datos si el \emph{pool} es de procesos. En este estudio no se ajustó este modelo.
+
+Para los núcleos heterogéneos se propone sustituir $p$ por un número equivalente de procesadores
+$\pef$, donde cada núcleo de eficiencia aporta una fracción $\varepsilon < 1$ de un núcleo de
+rendimiento:
+\begin{equation}
+  \pef(p) = \min(p, 4) + \varepsilon \max(p - 4, 0), \qquad p \le 8.
+\end{equation}
+En este estudio no se estimó $\varepsilon$. La idea conecta con la hipótesis de que la aceleración
+casi se estanca después de $p = 4$ y con el trabajo de Hill y Marty~\cite{hill} sobre núcleos
+asimétricos. Como $\pef < p$ cuando $p > 4$, la eficiencia $\eta_p$ referida a $p$ subestima el
+aprovechamiento real.
+
+\subsection{\texorpdfstring{\code{parfor}}{parfor}, \emph{pools} de hilos y de procesos}
+El \emph{pool} por defecto de MATLAB es de procesos: cada trabajador es una sesión separada con su
+propia memoria. Un \emph{pool} de hilos arranca más rápido y comparte memoria, por lo que no copia
+$A$; con datos grandes (la guía de MathWorks menciona transferencias por encima de unos 100\,MB) la
+diferencia es relevante~\cite{mwpool}. Si se usa un \emph{pool} de procesos,
+\code{parallel.pool.Constant} evita reenviar una variable grande en cada llamada.
+
+Otro punto: operaciones como el producto matriz-vector ya usan varios hilos de forma implícita en
+MATLAB, y la documentación de MathWorks advierte que un \code{parfor} sobre código ya multihilo
+puede no mejorar~\cite{mwmulti}. Por eso la referencia secuencial debe fijarse con
+\code{maxNumCompThreads(1)}, y la versión vectorizada se reporta con 1 hilo.
+
+\section{Metodología}
+El diseño es un experimento factorial sobre $n$ y $p$, con repeticiones, donde todas las versiones
+realizan la misma cantidad de trabajo y solo cambia la forma de ejecutarlo.
+
+\subsection{Diseño experimental}
+La Tabla~\ref{tab:diseno} resume los parámetros utilizados.
+
+\begin{table}[H]
+\centering\small
+\caption{Diseño experimental.}\label{tab:diseno}
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Elemento & Valor usado\\
+\midrule
+Entorno & MATLAB R2026a, Parallel Computing Toolbox, macOS, Apple M2, 8\,GB\\
+Tamaños $n$ & 500, 1000, 2000, 4000, 6000, 8000, 10\,000\\
+Hilos $p$ & 1, 2, 4, 6, 8\\
+\emph{Pool} & \code{parpool("Threads", p)}\\
+Matriz & $A = \mathrm{rand}(n) + n \cdot \mathrm{eye}(n)$, \code{rng(2026)}\\
+Vectores & $x^* = \mathrm{ones}(n,1)$, $b = A x^*$, $x^{(0)} = 0$\\
+Criterio de parada & $R_k < 10^{-10}$, máximo 500 iteraciones\\
+Repeticiones & 10 por caso; mediana y cuartiles Q1--Q3\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Versiones comparadas}
+Se implementaron Jacobi secuencial con un ciclo sobre las componentes, Jacobi paralelo con
+\code{parfor} y una versión vectorizada,
+\begin{equation}
+  x^{(k+1)} = x^{(k)} + D^{-1}\bigl(b - A x^{(k)}\bigr).
+\end{equation}
+Las versiones secuencial y paralela usan el mismo producto escalar por fila. El cliente se fijó con
+\code{maxNumCompThreads(1)}.
+
+Cada versión se ejecutó con dos criterios de residuo. El \emph{completo} calcula
+$\norma{A x^{(k)} - b}_2 / \norma{b}_2$ con un producto matriz-vector adicional, fuera del
+\code{parfor}. El \emph{barato} usa $r^{(k-1)} = D\bigl(x^{(k)} - x^{(k-1)}\bigr)$, de costo $O(n)$,
+acumulado dentro del \code{parfor} como variable de reducción. Este segundo criterio va una
+iteración atrasado. Cada aceleración se calcula contra la secuencial con el mismo criterio.
+
+\subsection{Protocolo de medición}
+Se midió con \code{tic}/\code{toc} cada resolución completa, sin la generación de $A$ y $b$. Los
+tiempos secuencial y paralelo incluyen la transposición $A^{\mathsf T}$; el vectorizado no la
+necesita. Se ejecutaron primero las versiones sin \emph{pool} y luego las paralelas, con $p$ y $n$
+crecientes. Cada \emph{pool} nuevo tuvo una llamada de calentamiento ($n = 50$), y su arranque se
+midió aparte.
+
+El sobrecosto se midió con series de 34 llamadas a \code{parfor}, repetidas 5 veces, con tres
+cuerpos: uno casi vacío, uno que extrae la columna $A^{\mathsf T}(:, i)$ y uno que la lee desde
+\code{parallel.pool.Constant}. La convergencia se verificó con las iteraciones, la norma
+$\norma{x - \xsec}_2$, el residuo relativo $R_k$ y el error relativo $E$ frente a $x^*$:
+\begin{equation}
+  R_k = \frac{\norma{A x^{(k)} - b}_2}{\norma{b}_2}, \qquad
+  E = \frac{\norma{x - x^*}_2}{\norma{x^*}_2}.
+\end{equation}
+
+\subsection{Código utilizado}
+El código está disponible en \url{https://github.com/anabelleporras/paralelizacion_jacobi}. El
+experimento se reproduce al ejecutar \code{src/principal.m}, que genera las tablas CSV en
+\code{resultados/mac/} y las figuras en \code{figs/}.
+
+\section{Resultados}
+La paralelización no alteró la convergencia, pero ninguna configuración fue más rápida que la
+versión secuencial.
+
+\subsection{Convergencia}
+Con residuo completo, todas las versiones requirieron 34 iteraciones en todos los tamaños; con
+residuo barato, 35. En las 70 configuraciones paralelas, $\norma{\xpar - \xsec}_2 = 0$. La
+Tabla~\ref{tab:convergencia} resume la validación para cada tamaño.
+
+\begin{table}[H]
+\centering\small
+\caption{Validación de la convergencia. La última columna es el máximo entre ambos criterios de
+residuo.}\label{tab:convergencia}
+\begin{tabular}{@{}rcccc@{}}
+\toprule
+$n$ & $R_k$ final & \shortstack{Error relativo,\\completo} & \shortstack{Error relativo,\\barato} &
+\shortstack{Máx.\\$\norma{\xvec - \xsec}_2$}\\
+\midrule
+500 & $5{,}20 \times 10^{-11}$ & $5{,}20 \times 10^{-11}$ & $2{,}59 \times 10^{-11}$ & $2{,}38 \times 10^{-14}$\\
+1000 & $5{,}57 \times 10^{-11}$ & $5{,}57 \times 10^{-11}$ & $2{,}78 \times 10^{-11}$ & $4{,}73 \times 10^{-14}$\\
+2000 & $5{,}70 \times 10^{-11}$ & $5{,}70 \times 10^{-11}$ & $2{,}85 \times 10^{-11}$ & $9{,}54 \times 10^{-14}$\\
+4000 & $5{,}78 \times 10^{-11}$ & $5{,}78 \times 10^{-11}$ & $2{,}89 \times 10^{-11}$ & $1{,}90 \times 10^{-13}$\\
+6000 & $5{,}76 \times 10^{-11}$ & $5{,}76 \times 10^{-11}$ & $2{,}88 \times 10^{-11}$ & $2{,}93 \times 10^{-13}$\\
+8000 & $5{,}77 \times 10^{-11}$ & $5{,}77 \times 10^{-11}$ & $2{,}89 \times 10^{-11}$ & $3{,}81 \times 10^{-13}$\\
+10\,000 & $5{,}78 \times 10^{-11}$ & $5{,}78 \times 10^{-11}$ & $2{,}89 \times 10^{-11}$ & $3{,}76 \times 10^{-13}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Tiempo y aceleración}
+Las Tablas~\ref{tab:completo} y~\ref{tab:barato} presentan las medianas del tiempo y la
+aceleración. Como muestra la Figura~\ref{fig:aceleracion}, ninguna curva alcanza $S_p = 1$.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\caption{Residuo completo: mediana del tiempo en segundos ($S_p$ entre paréntesis).}\label{tab:completo}
+\begin{tabular}{@{}rccccccc@{}}
+\toprule
+$n$ & Secuencial & Vectorizado & $p=1$ & $p=2$ & $p=4$ & $p=6$ & $p=8$\\
+\midrule
+500 & 0{,}0072 & 0{,}0021 & 0{,}0400 & 0{,}0378 & 0{,}4259 & 0{,}5227 & 0{,}5577\\*
+ &  &  & (0{,}18) & (0{,}19) & (0{,}02) & (0{,}01) & (0{,}01)\\[2pt]
+1000 & 0{,}0319 & 0{,}0043 & 0{,}0780 & 0{,}0618 & 0{,}0936 & 0{,}4602 & 0{,}1573\\*
+ &  &  & (0{,}41) & (0{,}52) & (0{,}34) & (0{,}07) & (0{,}20)\\[2pt]
+2000 & 0{,}1302 & 0{,}0553 & 0{,}2410 & 0{,}1982 & 0{,}2020 & 0{,}3010 & 0{,}2635\\*
+ &  &  & (0{,}54) & (0{,}66) & (0{,}64) & (0{,}43) & (0{,}49)\\[2pt]
+4000 & 0{,}5248 & 0{,}3554 & 0{,}7236 & 0{,}6566 & 0{,}5994 & 0{,}6389 & 0{,}6865\\*
+ &  &  & (0{,}73) & (0{,}80) & (0{,}88) & (0{,}82) & (0{,}76)\\[2pt]
+6000 & 1{,}2373 & 0{,}9490 & 1{,}6306 & 1{,}3871 & 1{,}3574 & 1{,}3988 & 1{,}5151\\*
+ &  &  & (0{,}76) & (0{,}89) & (0{,}91) & (0{,}88) & (0{,}82)\\[2pt]
+8000 & 1{,}9629 & 1{,}3510 & 2{,}5924 & 2{,}3324 & 2{,}1988 & 2{,}3203 & 2{,}3908\\*
+ &  &  & (0{,}76) & (0{,}84) & (0{,}89) & (0{,}85) & (0{,}82)\\[2pt]
+10\,000 & 3{,}3712 & 2{,}6742 & 4{,}2061 & 3{,}7016 & 3{,}4990 & 3{,}6156 & 3{,}7071\\*
+ &  &  & (0{,}80) & (0{,}91) & (0{,}96) & (0{,}93) & (0{,}91)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\caption{Residuo barato: mediana del tiempo en segundos ($S_p$ entre paréntesis).}\label{tab:barato}
+\begin{tabular}{@{}rccccccc@{}}
+\toprule
+$n$ & Secuencial & Vectorizado & $p=1$ & $p=2$ & $p=4$ & $p=6$ & $p=8$\\
+\midrule
+500 & 0{,}0063 & 0{,}0015 & 0{,}0394 & 0{,}0408 & 0{,}4040 & 0{,}1298 & 0{,}1985\\*
+ &  &  & (0{,}16) & (0{,}15) & (0{,}02) & (0{,}05) & (0{,}03)\\[2pt]
+1000 & 0{,}0359 & 0{,}0023 & 0{,}0736 & 0{,}0601 & 0{,}0989 & 0{,}1462 & 0{,}1660\\*
+ &  &  & (0{,}49) & (0{,}60) & (0{,}36) & (0{,}25) & (0{,}22)\\[2pt]
+2000 & 0{,}1035 & 0{,}0328 & 0{,}1774 & 0{,}1405 & 0{,}1658 & 0{,}2069 & 0{,}2366\\*
+ &  &  & (0{,}58) & (0{,}74) & (0{,}62) & (0{,}50) & (0{,}44)\\[2pt]
+4000 & 0{,}3552 & 0{,}1832 & 0{,}5385 & 0{,}4410 & 0{,}4332 & 0{,}4815 & 0{,}5150\\*
+ &  &  & (0{,}66) & (0{,}81) & (0{,}82) & (0{,}74) & (0{,}69)\\[2pt]
+6000 & 0{,}7814 & 0{,}4891 & 1{,}1202 & 0{,}9687 & 0{,}9848 & 1{,}0685 & 1{,}1682\\*
+ &  &  & (0{,}70) & (0{,}81) & (0{,}79) & (0{,}73) & (0{,}67)\\[2pt]
+8000 & 1{,}3124 & 0{,}6953 & 1{,}8775 & 1{,}6374 & 1{,}6352 & 1{,}7648 & 1{,}8093\\*
+ &  &  & (0{,}70) & (0{,}80) & (0{,}80) & (0{,}74) & (0{,}73)\\[2pt]
+10\,000 & 2{,}0437 & 1{,}3780 & 2{,}8889 & 2{,}4831 & 2{,}3263 & 2{,}5198 & 2{,}5988\\*
+ &  &  & (0{,}71) & (0{,}82) & (0{,}88) & (0{,}81) & (0{,}79)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En todos los casos, el primer cuartil paralelo superó el tercer cuartil secuencial
+(la Figura~\ref{fig:tiempos} muestra los tiempos con residuo completo). La dispersión fue alta para
+$n \le 2000$, con un rango intercuartílico de hasta $3{,}1$ veces la mediana. Para $n \ge 4000$ fue
+a lo sumo $17{,}1$\,\% de la mediana. Con $n = 10\,000$ y residuo completo, la eficiencia $\eta_p$
+fue $0{,}80$; $0{,}46$; $0{,}24$; $0{,}16$ y $0{,}11$ para $p = 1$, 2, 4, 6 y 8.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{mac_aceleracion_residuos.png}
+\caption{Aceleración según $n$ y $p$, con residuo completo (izquierda) y barato (derecha). La línea
+discontinua marca $S_p = 1$.}\label{fig:aceleracion}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth]{mac_tiempos_iqr.png}
+\caption{Tiempos de solución con residuo completo, mediana y Q1--Q3, en escala
+logarítmica.}\label{fig:tiempos}
+\end{figure}
+
+\subsection{Sobrecosto}
+La Tabla~\ref{tab:sobrecosto} y la Figura~\ref{fig:sobrecosto} comparan las tres pruebas de
+\code{parfor} con $p = 4$.
+
+\begin{table}[H]
+\centering\small
+\caption{Costo por llamada a \code{parfor} con $p = 4$ (ms), comparado con una iteración paralela
+completa (residuo completo; iteración = mediana del tiempo total / 34).}\label{tab:sobrecosto}
+\begin{tabular}{@{}rcccc@{}}
+\toprule
+$n$ & Iteración & \code{parfor} casi vacío & Extrae $A^{\mathsf T}(:, i)$ & Lee de \code{pool.Constant}\\
+\midrule
+500 & 12{,}5 & 10{,}3 & 11{,}6 & 12{,}8\\
+1000 & 2{,}8 & 1{,}7 & 2{,}5 & 15{,}4\\
+2000 & 5{,}9 & 10{,}7 & 13{,}7 & 15{,}7\\
+4000 & 17{,}6 & 10{,}6 & 20{,}7 & 9{,}0\\
+6000 & 39{,}9 & 2{,}1 & 22{,}6 & 20{,}6\\
+8000 & 64{,}7 & 2{,}3 & 38{,}7 & 30{,}6\\
+10\,000 & 102{,}9 & 2{,}3 & 57{,}0 & 40{,}3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Las mediciones con $p = 4$ no son monótonas en $n$, y en algunos casos una prueba aislada supera a
+la iteración completa. Por eso estos valores indican órdenes de magnitud y no se suman. El
+arranque del \emph{pool} tomó entre $0{,}04$ y $0{,}12$\,s, dentro de una sesión que ya había
+abierto un \emph{pool}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.74\textwidth]{mac_sobrecosto_parfor.png}
+\caption{Sobrecosto de \code{parfor} con $p = 4$: tiempo por llamada para cada prueba.}\label{fig:sobrecosto}
+\end{figure}
+
+\section{Discusión}
+Entre $n = 500$ y 10\,000, ningún número de hilos dio una aceleración real respecto de la versión
+secuencial, aunque la convergencia se mantuvo. La Tabla~\ref{tab:hipotesis} contrasta la hipótesis
+con los resultados.
+
+\begin{table}[H]
+\centering\small
+\caption{Contraste de la hipótesis.}\label{tab:hipotesis}
+\begin{tabularx}{\textwidth}{@{}YYY@{}}
+\toprule
+Hipótesis & Veredicto & Evidencia\\
+\midrule
+El paralelo pierde para $n$ pequeño & Se confirma & $S_p \le 0{,}19$ con $n = 500$\\
+Lo supera desde $n \approx 4000$ & Se rechaza & $S_p < 1$ hasta $n = 10\,000$\\
+Deja de mejorar después de $p = 4$ & Se observa para $n \ge 4000$ &
+$p = 6$ y 8 tardan entre 3\,\% y 19\,\% más que $p = 4$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{En sistemas pequeños el sobrecosto domina.} Con $n = 500$ y $p = 4$, un \code{parfor}
+casi vacío cuesta $10{,}3$\,ms y una iteración completa $12{,}5$\,ms.
+
+\paragraph{La fracción secuencial del residuo no explica el resultado.} Al comparar los dos
+criterios en la versión secuencial, el residuo completo representa una fracción por iteración
+$s \approx 0{,}34$--$0{,}41$ para $n \ge 4000$. La ley de Amdahl permitiría entonces $S_4$ entre
+$1{,}8$ y $2{,}0$, pero se midió entre $0{,}88$ y $0{,}96$. Al quitar ese producto matriz-vector, la
+aceleración siguió bajo 1, con un máximo de $0{,}88$.
+
+\paragraph{El ciclo es más caro dentro de \texttt{parfor}.} Con $p = 1$ y $n \ge 4000$, la versión
+paralela tardó entre $1{,}25$ y $1{,}52$ veces lo que la secuencial. Añadir hilos mejoró como máximo
+$1{,}24$ veces respecto de \code{parfor} con $p = 1$. Ese margen no alcanzó para recuperar la
+desventaja inicial.
+
+\paragraph{La sobrecarga de lanzar y sincronizar los hilos no es el costo principal en sistemas grandes.} Con residuo completo y
+$n \ge 6000$, el \code{parfor} casi vacío representó a lo sumo el 9\,\% de una iteración. En cambio,
+la prueba que extrae columnas representó entre 52\,\% y 63\,\%. Esa prueba mezcla el reparto de datos
+con la copia de cada columna, así que no es sobrecosto puro. Usar \code{parallel.pool.Constant}
+tampoco eliminó el crecimiento con $n$.
+
+\paragraph{Causas posibles por este experimento.} Copias temporales de columnas,
+distinta optimización del código dentro de \code{parfor}, ancho de banda de memoria compartido y
+asignación de hilos a núcleos de eficiencia.
+
+\paragraph{Mejorar el algoritmo rindió más que paralelizar.} Para $n \ge 4000$, el residuo barato
+redujo el tiempo secuencial entre $1{,}48$ y $1{,}65$ veces. La versión vectorizada fue entre
+$1{,}26$ y $1{,}48$ veces más rápida que la secuencial con residuo completo. Con residuo barato, la
+ventaja fue de $1{,}48$ a $1{,}94$ veces. Con $n = 10\,000$, la vectorizada barata fue $2{,}45$ veces
+más rápida que la secuencial completa. Estas razones no son aceleración paralela.
+
+\paragraph{Contraste con Gauss--Seidel.} No se implementó. Cada componente nueva depende de las ya
+actualizadas en la misma iteración, por lo que no se paraleliza por componentes de forma directa.
+
+Los antecedentes con MPI, SHMEM u OpenMP usan otros equipos y modelos de programación. Sus cifras
+de aceleración no son comparables directamente con estas.
+
+\section{Conclusiones}
+\begin{enumerate}
+  \item Para $n$ entre 500 y 10\,000 y $p \in \{1, 2, 4, 6, 8\}$, la paralelización por componentes
+  con \code{parfor} no produjo $S_p > 1$ en el experimento final. El mejor caso fue $0{,}96$
+  ($n = 10\,000$, $p = 4$, residuo completo).
+  \item La paralelización no sacrificó la convergencia: mismas iteraciones y soluciones idénticas a
+  las secuenciales.
+  \item La aceleración creció en general con $n$, y $p = 4$ fue la mejor opción con residuo completo
+  para $n \ge 4000$. Los datos no permiten afirmar que exista un cruce para $n > 10\,000$.
+  \item Eliminar el segundo producto matriz-vector y vectorizar redujo el tiempo más que añadir
+  hilos.
+\end{enumerate}
+
+\section{Limitaciones}
+\begin{itemize}
+  \item Los resultados valen para un Apple M2 de 8\,GB, MATLAB R2026a y una sola familia de
+  matrices densas diagonalmente dominantes.
+  \item Solo se usó un \emph{pool} de hilos. No se midió un \emph{pool} de procesos ni la
+  transferencia de datos con \code{ticBytes} y \code{tocBytes}.
+  \item La versión vectorizada se midió solo con un hilo.
+  \item La solución se validó contra $x^* = \mathrm{ones}(n,1)$; la corrida final no la compara con
+  \code{A\textbackslash b}.
+  \item El orden de ejecución fue fijo, así que una deriva térmica o de carga podría confundirse con
+  el efecto de $p$.
+  \item No se controló qué núcleos ejecutaron cada hilo. El efecto de los núcleos de eficiencia
+  queda como hipótesis.
+  \item La variabilidad fue alta para $n \le 2000$. Las secuenciales y vectorizadas no tuvieron un
+  calentamiento explícito, y las paralelas solo uno por \emph{pool}.
+  \item La transposición $A^{\mathsf T}$ está dentro del tiempo secuencial y paralelo, y no se midió
+  por separado.
+  \item Los tiempos varían entre sesiones. Una corrida preliminar (14 de noviembre, 3 repeticiones)
+  dio $S_p$ entre $1{,}01$ y $1{,}13$ con $p = 2$ y 4 y $n = 8000$ y 10\,000. En ella la secuencial
+  tardó $3{,}92$\,s con $n = 10\,000$, frente a $3{,}37$\,s en la final; el tiempo con $p = 4$ casi no
+  cambió ($3{,}53$ y $3{,}50$\,s).
+  \item No se ajustó el modelo de Amdahl para núcleos asimétricos.
+\end{itemize}
+
+\section{Trabajo futuro}
+\begin{itemize}
+  \item Paralelizar por bloques de filas, con un producto matriz-vector por bloque, en lugar de un
+  producto escalar por componente.
+  \item Perfilar el cuerpo del \code{parfor} para separar copia de columnas, reparto de datos y
+  cálculo.
+  \item Comparar \emph{pool} de hilos y de procesos, y la versión vectorizada con varios hilos.
+  \item Aleatorizar el orden de las corridas y repetirlas en sesiones distintas.
+  \item Repetir en un equipo con núcleos homogéneos y ajustar
+  $\pef = \min(p, 4) + \varepsilon \max(p - 4, 0)$ en el M2.
+  \item Probar matrices dispersas y tamaños mayores en un equipo con más memoria.
+\end{itemize}
+
+\section*{Declaración de uso de inteligencia artificial}
+Se usó Claude (Anthropic) como apoyo en la planificación de los experimentos, en parte del código y
+en la revisión, redacción y maquetación en \LaTeX{} del artículo. Las autoras revisaron, ejecutaron y validaron el trabajo.
+
+\begin{thebibliography}{10}
+\bibitem{mwpool} MathWorks, ``Choose between thread-based and process-based environments,''
+\emph{Parallel Computing Toolbox Documentation}. Accessed: Nov. 18, 2026. [Online]. Available:
+\url{https://www.mathworks.com/help/parallel-computing/choose-between-thread-based-and-process-based-environments.html}
+\bibitem{margaris} A. Margaris, S. Souravlas, and M. Roumeliotis, ``Parallel implementations of the
+Jacobi linear algebraic systems solver,'' 2014, arXiv:1403.5805. [Online]. Available:
+\url{https://arxiv.org/abs/1403.5805}
+\bibitem{bethune} I. Bethune, J. M. Bull, N. J. Dingle, and N. J. Higham, ``Performance analysis of
+asynchronous Jacobi's method implemented in MPI, SHMEM and OpenMP,'' \emph{Int. J. High Perform.
+Comput. Appl.}, vol.~28, no.~1, pp.~97--111, 2014, doi: 10.1177/1094342013493123.
+\bibitem{wolfson} J. Wolfson-Pou and E. Chow, ``Modeling the asynchronous Jacobi method without
+communication delays,'' \emph{J. Parallel Distrib. Comput.}, vol.~128, pp.~84--98, 2019,
+doi: 10.1016/j.jpdc.2019.02.002.
+\bibitem{ahmadi} A. Ahmadi, F. Manganiello, A. Khademi, and M. C. Smith, ``A parallel
+Jacobi-embedded Gauss--Seidel method,'' \emph{IEEE Trans. Parallel Distrib. Syst.}, vol.~32,
+pp.~1452--1464, 2021, doi: 10.1109/TPDS.2021.3052091.
+\bibitem{saad} Y. Saad, \emph{Iterative Methods for Sparse Linear Systems}, 2nd ed. Philadelphia,
+PA, USA: SIAM, 2003, doi: 10.1137/1.9780898718003.
+\bibitem{darve} E. Darve, ``The Jacobi iteration method,'' \emph{Numerical Linear Algebra}, course
+notes. Accessed: Nov. 18, 2026. [Online]. Available:
+\url{https://ericdarve.github.io/NLA/content/jacobi_method.html}
+\bibitem{hubner} P. Hübner, A. Hu, I. Peng, and S. Markidis, ``Apple vs. oranges: Evaluating the
+Apple silicon M-series SoCs for HPC performance and efficiency,'' 2025, arXiv:2502.05317. [Online].
+Available: \url{https://arxiv.org/abs/2502.05317}
+\bibitem{hill} M. D. Hill and M. R. Marty, ``Amdahl's law in the multicore era,'' Dept. Comput.
+Sci., Univ. Wisconsin--Madison, Madison, WI, USA, Tech. Rep. TR1593, Apr. 2007. [Online].
+Available: \url{https://research.cs.wisc.edu/techreports/2007/TR1593.pdf}
+\bibitem{mwmulti} MathWorks, ``Optimize parallel pool for multithreaded computations,''
+\emph{Parallel Computing Toolbox Documentation}. Accessed: Nov. 18, 2026. [Online]. Available:
+\url{https://www.mathworks.com/help/parallel-computing/optimize-parallel-pool-for-multithreaded-computations.html}
+\end{thebibliography}
+
+\end{document}
